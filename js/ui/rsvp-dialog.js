@@ -37,7 +37,6 @@ export function openRsvpDialog({ invitationName, onSubmit, onClose } = {}) {
       maxlength: LIMITS.guestName,
       placeholder: 'Enter your name',
       autocomplete: 'name',
-      autofocus: true,
       required: true,
     });
     const nameError = h('p', { class: 'field-error', role: 'alert' });
@@ -176,7 +175,6 @@ export function openRsvpDialog({ invitationName, onSubmit, onClose } = {}) {
       submitError,
     );
 
-    requestAnimationFrame(() => nameInput.focus());
     return form;
   }
 
