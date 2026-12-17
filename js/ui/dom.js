@@ -215,7 +215,10 @@ export function openModal({ title, content, size = 'md', dismissible = true, onC
   document.body.append(overlay);
   document.body.classList.add('modal-open');
   modalDepth += 1;
+  // Commit the initial opacity/transform state before adding `.in` so the first open always transitions.
+  void overlay.offsetWidth;
   requestAnimationFrame(() => {
+    if (closed) return;
     overlay.classList.add('in');
     const autofocus = dialog.querySelector('[autofocus]');
     (autofocus || dialog).focus();

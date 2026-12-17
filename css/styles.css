@@ -3804,6 +3804,10 @@ code,
   padding-top: 0.25rem;
 }
 
+.shared-rsvp-bar:not([hidden]) {
+  animation: rise 0.45s var(--ease) both;
+}
+
 .shared-stage-reveal {
   animation: rise 0.55s var(--ease) both;
 }
