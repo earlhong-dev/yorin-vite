@@ -23,13 +23,14 @@ async function copyText(text, inputEl) {
 }
 
 /**
- * @param {object} inv       the invitation (must belong to the signed-in user)
- * @param {(updated:object)=>void} onChange  called whenever the invitation's sharing state changes
+ * Reusable Share panel element that can live inside the standalone share modal or the preview workspace.
+ * @param {object} inv
+ * @param {(updated:object)=>void} onChange
+ * @param {{ autoEnable?: boolean, compact?: boolean }} [opts]
  */
-export async function openShareDialog(inv, onChange) {
+export function createSharePanel(inv, onChange, { autoEnable = false, compact = false } = {}) {
   let state = inv;
-  const host = h('div', { class: 'share' });
-  const modal = openModal({ title: `Share “${inv.name}”`, content: host, size: 'md' });
+  const host = h('div', { class: `share${compact ? ' share-compact' : ''}` });
 
   const apply = (next) => {
     state = next;
@@ -52,25 +53,18 @@ export async function openShareDialog(inv, onChange) {
     const enabled = state.sharingEnabled === true && !!state.shareToken;
     const url = state.shareToken ? shareUrl(state.shareToken) : '';
 
-    const toggle = h('input', { type: 'checkbox', role: 'switch', class: 'switch-input', id: 'share-toggle', checked: enabled, 'aria-checked': String(enabled) });
-    toggle.addEventListener('change', () => {
-      toggle.disabled = true;
-      run(() => setSharing(state, toggle.checked), toggle.checked ? 'Link sharing turned on.' : 'Link sharing turned off — the link no longer works.');
-    });
+    const reminder = h(
+      'div',
+      { class: 'share-reminder' },
+      h('p', { class: 'share-reminder-title' }, 'Anyone with this link can view.'),
+      h('p', { class: 'muted small share-reminder-sub' }, 'No sign-in needed.'),
+    );
 
-    const children = [
-      h(
-        'div',
-        { class: 'share-toggle-row' },
-        h('span', { class: `share-icon ${enabled ? 'on' : ''}` }, icon(enabled ? 'globe' : 'lock', 20)),
-        h('div', { class: 'share-toggle-text' }, h('label', { for: 'share-toggle', class: 'share-title' }, enabled ? 'Anyone with the link can view' : 'Link sharing is off'), h('p', { class: 'muted small' }, enabled ? 'No sign-in needed. They see only this invitation.' : 'Only you can see this invitation right now.')),
-        h('span', { class: 'switch' }, toggle, h('span', { class: 'switch-track' })),
-      ),
-    ];
+    const children = [reminder];
 
     if (state.shareToken) {
       const input = h('input', { class: 'input mono', type: 'text', readonly: true, value: url, 'aria-label': 'Invitation link', disabled: !enabled });
-      const copyBtn = button({ label: 'Copy link', icon: 'copy', variant: 'primary' });
+      const copyBtn = button({ label: 'Copy link', icon: 'copy', variant: 'primary', size: compact ? 'sm' : undefined });
       copyBtn.disabled = !enabled;
       copyBtn.addEventListener('click', async () => {
         const ok = await copyText(url, input);
@@ -104,20 +98,42 @@ export async function openShareDialog(inv, onChange) {
         }),
       );
       children.push(h('div', { class: 'share-extra' }, ...extra));
+    } else {
+      children.push(
+        button({
+          label: 'Create link',
+          icon: 'link',
+          variant: 'primary',
+          size: compact ? 'sm' : undefined,
+          onClick: () => run(() => setSharing(state, true), 'Private link created.'),
+        }),
+      );
     }
 
-    children.push(h('p', { class: 'muted small share-note' }, 'The link is private and unlisted — it can’t be found by searching. Deleting the invitation also deletes the link.'));
+    if (!compact) {
+      children.push(h('p', { class: 'muted small share-note' }, 'The link is private and unlisted — it can’t be found by searching. Deleting the invitation also deletes the link.'));
+    }
     host.replaceChildren(...children);
   }
 
-  if (!state.shareToken || state.sharingEnabled !== true) {
-    // First share: generate the link right away (Drive-style).
-    if (!state.shareToken) {
-      host.replaceChildren(h('div', { class: 'pdf-status muted' }, 'Creating your private link…'));
-      await run(() => setSharing(state, true));
-      return modal;
-    }
+  let ready = Promise.resolve();
+  if (autoEnable && (!state.shareToken || state.sharingEnabled !== true)) {
+    host.replaceChildren(h('div', { class: 'pdf-status muted' }, 'Creating your private link…'));
+    ready = run(() => setSharing(state, true));
+  } else {
+    paint();
   }
-  paint();
+
+  return { el: host, ready };
+}
+
+/**
+ * @param {object} inv       the invitation (must belong to the signed-in user)
+ * @param {(updated:object)=>void} onChange  called whenever the invitation's sharing state changes
+ */
+export async function openShareDialog(inv, onChange) {
+  const panel = createSharePanel(inv, onChange, { autoEnable: true });
+  const modal = openModal({ title: `Share “${inv.name}”`, content: panel.el, size: 'md' });
+  await panel.ready;
   return modal;
 }

@@ -8,6 +8,7 @@ rules_version = '2';
 //   categories/{categoryId}   belongs to ONE event (and its owner)
 //   invitations/{id}          belongs to one event + one category + one owner
 //   shares/{token}            one per shared invitation; the doc ID is the secret token
+//   rsvps/{id}                public-creatable Yes/No responses tied to an enabled share token
 //
 // Key properties
 //   * Every private document carries ownerId and is only readable by that owner.
@@ -173,6 +174,31 @@ service cloud.firestore {
         && request.resource.data.invitationId == resource.data.invitationId
         && validShare(request.resource.data);
       allow delete: if resource == null || isOwner(resource.data.ownerId);
+    }
+
+    // ----------------------------------------------------------------- rsvps
+    function validRsvp(d) {
+      return d.keys().hasAll(
+          ['shareToken', 'invitationId', 'ownerId', 'guestName', 'response', 'read', 'createdAt'])
+        && d.keys().hasOnly(
+          ['shareToken', 'invitationId', 'ownerId', 'guestName', 'response', 'read', 'createdAt', 'comment'])
+        && d.shareToken is string && d.shareToken.size() >= 32 && d.shareToken.size() <= 128
+        && get(docPath('shares', d.shareToken)).data.enabled == true
+        && d.invitationId == get(docPath('shares', d.shareToken)).data.invitationId
+        && d.ownerId == get(docPath('shares', d.shareToken)).data.ownerId
+        && cleanStr(d.guestName, 1, 80)
+        && d.response in ['yes', 'no']
+        && (!('comment' in d) || (d.comment is string && d.comment.size() <= 300))
+        && d.read == false;
+    }
+
+    match /rsvps/{rsvpId} {
+      allow read: if signedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if validRsvp(request.resource.data);
+      allow update: if isOwner(resource.data.ownerId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && request.resource.data.read is bool;
+      allow delete: if isOwner(resource.data.ownerId);
     }
 
     // Everything else is closed.

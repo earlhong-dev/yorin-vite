@@ -9,6 +9,8 @@ export const LIMITS = {
   location: 200,
   invitationName: 80,
   categoryName: 40,
+  guestName: 80,
+  rsvpComment: 300,
   maxCategoriesPerEvent: 50,
 };
 
@@ -75,4 +77,32 @@ export function validateCategoryName(name, existingNames = []) {
     return { valid: false, value, error: 'This event already has a guest list with that name.' };
   }
   return { valid: true, value, error: null };
+}
+
+export const RSVP_RESPONSES = ['yes', 'no'];
+
+export function validateRsvp(input = {}) {
+  const guestName = clean(input.guestName);
+  const response = String(input.response ?? '').toLowerCase();
+  const comment = clean(input.comment);
+  const errors = {};
+
+  if (!guestName) errors.guestName = 'Please enter your name.';
+  else if (guestName.length > LIMITS.guestName) {
+    errors.guestName = `Keep your name under ${LIMITS.guestName} characters.`;
+  }
+
+  if (!RSVP_RESPONSES.includes(response)) {
+    errors.response = 'Please select an option.';
+  }
+
+  if (comment.length > LIMITS.rsvpComment) {
+    errors.comment = `Keep your comment under ${LIMITS.rsvpComment} characters.`;
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+    value: { guestName, response, comment },
+  };
 }

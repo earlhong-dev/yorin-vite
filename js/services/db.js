@@ -3,18 +3,19 @@
 // Collections (flat, each document carries ownerId so rules can verify ownership cheaply):
 //   users/{uid}  events/{id}  categories/{id} (eventId)  invitations/{id} (eventId, categoryId)
 //   shares/{token}  — public-by-token snapshot of one invitation, see firestore.rules
+//   rsvps/{id}      — guest Yes/No responses tied to an enabled share token
 //
 // Queries always filter by ownerId == uid: Firestore rules aren't filters, so a query that
 // could return someone else's documents is rejected outright.
 // Sorting is done client-side, so no composite indexes are required.
 
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
+  collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase.js';
 import { sanitizeDesign } from '../lib/design.js';
 import { generateToken, isPlausibleToken } from '../lib/token.js';
-import { LIMITS, validateCategoryName, validateEvent, validateInvitationName } from '../lib/validate.js';
+import { LIMITS, validateCategoryName, validateEvent, validateInvitationName, validateRsvp } from '../lib/validate.js';
 import { deleteFile } from './storage.js';
 
 const toMs = (t) => (t && typeof t.toMillis === 'function' ? t.toMillis() : typeof t === 'number' ? t : null);
@@ -111,19 +112,27 @@ export async function updateEvent(event, input) {
   return { ...event, ...value, updatedAt: Date.now() };
 }
 
-/** Deletes an event and everything inside it: invitations (+ their files and share links) and categories. */
+/** Deletes an event and everything inside it: invitations (+ their files, share links, RSVPs) and categories. */
 export async function deleteEvent(uid, eventId) {
-  const invitations = await listInvitations(uid, eventId);
-  const categories = await listCategories(uid, eventId);
+  const [invitations, categories, rsvpSnap] = await Promise.all([
+    listInvitations(uid, eventId),
+    listCategories(uid, eventId),
+    getDocs(query(collection(db, 'rsvps'), where('ownerId', '==', uid))),
+  ]);
+  const invIds = new Set(invitations.map((i) => i.id));
   const ops = [];
   for (const inv of invitations) {
     if (inv.shareToken) ops.push((b) => b.delete(doc(db, 'shares', inv.shareToken)));
     ops.push((b) => b.delete(doc(db, 'invitations', inv.id)));
   }
+  rsvpSnap.docs.forEach((d) => {
+    if (invIds.has(d.data().invitationId)) ops.push((b) => b.delete(doc(db, 'rsvps', d.id)));
+  });
   categories.forEach((c) => ops.push((b) => b.delete(doc(db, 'categories', c.id))));
   ops.push((b) => b.delete(doc(db, 'events', eventId)));
   await commitInChunks(ops);
-  await Promise.all(invitations.filter((i) => i.file?.path).map((i) => deleteFile(i.file.path)));
+  const filePaths = invitations.flatMap((i) => (i.files?.length ? i.files.map((f) => f.path) : i.file?.path ? [i.file.path] : []));
+  await Promise.all(filePaths.map(deleteFile));
 }
 
 /* ------------------------------------------------------------- categories */
@@ -176,6 +185,11 @@ export async function listInvitations(uid, eventId) {
     query(collection(db, 'invitations'), where('ownerId', '==', uid), where('eventId', '==', eventId)),
   );
   return snap.docs.map(normaliseInv).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+export async function listAllInvitations(uid) {
+  const snap = await getDocs(query(collection(db, 'invitations'), where('ownerId', '==', uid)));
+  return snap.docs.map(normaliseInv);
 }
 
 export async function getInvitation(uid, invitationId) {
@@ -286,12 +300,18 @@ export async function updateInvitation(inv, changes) {
   return { ...inv, ...patch, updatedAt: Date.now() };
 }
 
-/** Deletes the invitation, its share link (revoked instantly) and all stored files. */
+/** Deletes the invitation, its share link (revoked instantly), RSVPs and all stored files. */
 export async function deleteInvitation(inv) {
-  const batch = writeBatch(db);
-  if (inv.shareToken) batch.delete(doc(db, 'shares', inv.shareToken));
-  batch.delete(doc(db, 'invitations', inv.id));
-  await batch.commit();
+  const ops = [];
+  if (inv.shareToken) ops.push((b) => b.delete(doc(db, 'shares', inv.shareToken)));
+  ops.push((b) => b.delete(doc(db, 'invitations', inv.id)));
+  if (inv.ownerId) {
+    const rsvpSnap = await getDocs(query(collection(db, 'rsvps'), where('ownerId', '==', inv.ownerId)));
+    rsvpSnap.docs.forEach((d) => {
+      if (d.data().invitationId === inv.id) ops.push((b) => b.delete(doc(db, 'rsvps', d.id)));
+    });
+  }
+  await commitInChunks(ops);
   const paths = inv.files?.length ? inv.files.map((f) => f.path) : inv.file?.path ? [inv.file.path] : [];
   await Promise.all(paths.map(deleteFile));
 }
@@ -354,4 +374,61 @@ export async function getShare(token) {
     if (isPermissionError(error)) return null; // disabled, deleted, or never existed — indistinguishable by design
     throw error;
   }
+}
+
+/* ------------------------------------------------------------------- rsvps */
+
+/** Public, no sign-in: submit a Yes/No response for a shared invitation. */
+export async function submitRsvp(token, input) {
+  if (!isPlausibleToken(token)) throw new Error('This invitation link isn’t available.');
+  const check = validateRsvp(input);
+  if (!check.valid) {
+    throw new ValidationError(Object.values(check.errors)[0] || 'Please check your response.', check.errors);
+  }
+
+  let shareSnap;
+  try {
+    shareSnap = await getDoc(doc(db, 'shares', token));
+  } catch (error) {
+    if (isPermissionError(error)) throw new Error('This invitation isn’t accepting responses right now.');
+    throw error;
+  }
+  if (!shareSnap.exists() || shareSnap.data().enabled !== true) {
+    throw new Error('This invitation isn’t accepting responses right now.');
+  }
+
+  const share = shareSnap.data();
+  const ref = doc(collection(db, 'rsvps'));
+  const record = {
+    shareToken: token,
+    invitationId: share.invitationId,
+    ownerId: share.ownerId,
+    guestName: check.value.guestName,
+    response: check.value.response,
+    read: false,
+    createdAt: serverTimestamp(),
+  };
+  if (check.value.comment) record.comment = check.value.comment;
+  await setDoc(ref, record);
+  return { id: ref.id, ...check.value };
+}
+
+/** Live subscription to all RSVP responses owned by `uid`, newest first. */
+export function subscribeRsvps(uid, onChange, onError) {
+  const q = query(collection(db, 'rsvps'), where('ownerId', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map(fromSnap).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      onChange(list);
+    },
+    onError,
+  );
+}
+
+/** Marks a set of RSVP documents as read by the owner. */
+export async function markRsvpsRead(rsvpIds) {
+  const unique = [...new Set((rsvpIds || []).filter(Boolean))];
+  if (!unique.length) return;
+  await commitInChunks(unique.map((id) => (b) => b.update(doc(db, 'rsvps', id), { read: true })));
 }

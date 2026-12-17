@@ -6,7 +6,7 @@ import { inspectFile, sniffMime } from '../js/lib/filetype.js';
 import { formatBytes, formatDate, isPastDate, todayISO } from '../js/lib/format.js';
 import { findRoute, matchPath, parseHash } from '../js/lib/route-match.js';
 import { generateToken, isPlausibleToken, randomHex } from '../js/lib/token.js';
-import { isValidISODate, validateCategoryName, validateEvent, validateInvitationName } from '../js/lib/validate.js';
+import { isValidISODate, validateCategoryName, validateEvent, validateInvitationName, validateRsvp } from '../js/lib/validate.js';
 import { buildConfig, parseEnv } from '../scripts/generate-config.mjs';
 import { resolveRequestPath } from '../scripts/dev-server.mjs';
 
@@ -51,6 +51,34 @@ test('invitation name validation', () => {
   assert.equal(validateInvitationName('   ').valid, false);
   assert.equal(validateInvitationName('Ok').valid, true);
   assert.equal(validateInvitationName('x'.repeat(81)).valid, false);
+});
+
+test('RSVP validation requires guest name, yes/no response, and supports optional comment', () => {
+  const missingName = validateRsvp({ guestName: '   ', response: 'yes' });
+  assert.equal(missingName.valid, false);
+  assert.ok(missingName.errors.guestName);
+
+  const tooLong = validateRsvp({ guestName: 'x'.repeat(81), response: 'no' });
+  assert.equal(tooLong.valid, false);
+
+  const badChoice = validateRsvp({ guestName: 'Ana', response: 'maybe' });
+  assert.equal(badChoice.valid, false);
+  assert.ok(badChoice.errors.response);
+
+  const longComment = validateRsvp({ guestName: 'Ana', response: 'no', comment: 'x'.repeat(301) });
+  assert.equal(longComment.valid, false);
+  assert.ok(longComment.errors.comment);
+
+  const okYes = validateRsvp({ guestName: '  Maria   Clara ', response: 'YES' });
+  assert.equal(okYes.valid, true);
+  assert.equal(okYes.value.guestName, 'Maria Clara');
+  assert.equal(okYes.value.response, 'yes');
+  assert.equal(okYes.value.comment, '');
+
+  const okNo = validateRsvp({ guestName: 'Juan', response: 'no', comment: '  Out   of town  ' });
+  assert.equal(okNo.valid, true);
+  assert.equal(okNo.value.response, 'no');
+  assert.equal(okNo.value.comment, 'Out of town');
 });
 
 test('share tokens are long, URL-safe, unique and plausible', () => {

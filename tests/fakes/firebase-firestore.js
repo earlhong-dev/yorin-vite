@@ -65,6 +65,21 @@ function check(op, path, existing, incoming) {
     else if (op === 'delete') { if (existing && !owner(existing)) deny(); }
     return;
   }
+  if (coll === 'rsvps') {
+    if (op === 'get') { if (!owner(existing)) deny(); }
+    else if (op === 'create') {
+      const share = incoming?.shareToken ? S.get(`shares/${incoming.shareToken}`) : null;
+      if (!share || share.enabled !== true || incoming.invitationId !== share.invitationId || incoming.ownerId !== share.ownerId) deny();
+      if (typeof incoming.guestName !== 'string' || incoming.guestName.length < 1 || incoming.guestName.length > 80) deny();
+      if (incoming.response !== 'yes' && incoming.response !== 'no') deny();
+      if ('comment' in incoming && (typeof incoming.comment !== 'string' || incoming.comment.length > 300)) deny();
+      if (incoming.read !== false) deny();
+    } else if (op === 'update') {
+      if (!owner(existing) || incoming.ownerId !== existing.ownerId || incoming.invitationId !== existing.invitationId || incoming.shareToken !== existing.shareToken) deny();
+      if (incoming.guestName !== existing.guestName || incoming.response !== existing.response || incoming.comment !== existing.comment || typeof incoming.read !== 'boolean') deny();
+    } else if (op === 'delete') { if (!owner(existing)) deny(); }
+    return;
+  }
   deny();
 }
 
@@ -81,6 +96,9 @@ export const getDocs = async (q) => {
   return { empty: docs.length === 0, docs: docs.map(([p]) => snap(p)) };
 };
 
+const listeners = new Set();
+const notifyListeners = () => { for (const fn of listeners) fn(); };
+
 const apply = (op) => {
   const existing = S.get(op.path);
   if (op.kind === 'set') {
@@ -93,7 +111,18 @@ const apply = (op) => {
     S.set(op.path, merged);
   } else if (op.kind === 'delete') { check('delete', op.path, existing); S.delete(op.path); }
 };
-const dryRun = (ops) => { const backup = new Map(S); try { ops.forEach(apply); } catch (e) { S.clear(); backup.forEach((v, k) => S.set(k, v)); throw e; } };
+const dryRun = (ops) => { const backup = new Map(S); try { ops.forEach(apply); } catch (e) { S.clear(); backup.forEach((v, k) => S.set(k, v)); throw e; } notifyListeners(); };
+
+export const onSnapshot = (q, onNext, onError) => {
+  let active = true;
+  const run = () => {
+    if (!active) return;
+    getDocs(q).then((res) => { if (active) onNext(res); }, (e) => { if (active) onError?.(e); });
+  };
+  listeners.add(run);
+  run();
+  return () => { active = false; listeners.delete(run); };
+};
 
 export const setDoc = async (ref, data, opts = {}) => dryRun([{ kind: 'set', path: ref.path, data, merge: opts.merge }]);
 export const updateDoc = async (ref, data) => dryRun([{ kind: 'update', path: ref.path, data }]);

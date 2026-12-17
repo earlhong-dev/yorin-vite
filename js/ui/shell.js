@@ -2,6 +2,7 @@
 
 import { initials } from '../lib/format.js';
 import { signOut } from '../services/auth.js';
+import { APP_VERSION, openChangelogDialog } from './changelog-dialog.js';
 import { button, confirmDialog, h, icon, toast } from './dom.js';
 
 export function brand(href = '#/') {
@@ -49,9 +50,44 @@ export function appHeader(user) {
   );
 }
 
-/** Standard authenticated page: header + <main>. */
+export function appFooter() {
+  const year = new Date().getFullYear();
+  return h(
+    'footer',
+    { class: 'app-footer' },
+    h(
+      'div',
+      { class: 'app-footer-inner' },
+      h(
+        'div',
+        { class: 'app-footer-brand' },
+        h('span', { class: 'brand-dot app-footer-dot', 'aria-hidden': 'true' }, 'Y'),
+        h('span', { class: 'app-footer-name' }, 'Yorin.vite'),
+        h('span', { class: 'app-footer-sep', 'aria-hidden': 'true' }, '·'),
+        h('span', { class: 'muted small' }, 'Invitations, beautifully shared'),
+      ),
+      h(
+        'div',
+        { class: 'app-footer-right' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'app-footer-version',
+            onclick: () => openChangelogDialog(),
+            title: 'View release notes',
+          },
+          `v${APP_VERSION} · What’s new`,
+        ),
+        h('p', { class: 'muted small app-footer-copy' }, `© ${year} Yorin.vite`),
+      ),
+    ),
+  );
+}
+
+/** Standard authenticated page: header + <main> + footer. */
 export function appPage(user, ...content) {
-  return h('div', { class: 'app-page' }, appHeader(user), h('main', { class: 'container page-enter' }, ...content));
+  return h('div', { class: 'app-page' }, appHeader(user), h('main', { class: 'container page-enter' }, ...content), appFooter());
 }
 
 export function backLink(href, label) {

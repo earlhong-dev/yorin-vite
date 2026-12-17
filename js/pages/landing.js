@@ -2,7 +2,7 @@
 
 import { sampleDesign } from '../lib/design.js';
 import { getUser, signIn } from '../services/auth.js';
-import { brand, avatar } from '../ui/shell.js';
+import { appFooter, brand, avatar } from '../ui/shell.js';
 import { alertDialog, button, h, setBusy, toast } from '../ui/dom.js';
 import { renderInvitation } from '../ui/render-invitation.js';
 
@@ -79,6 +79,7 @@ export default async function landing({ navigate, user }) {
         h('p', { class: 'muted small hero-note' }, 'Free to start · Sign in with Google'),
       ),
     ),
+    appFooter(),
   );
 
   return { el, title: '' };

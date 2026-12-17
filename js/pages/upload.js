@@ -425,10 +425,16 @@ export function mountUpload({ user, event, categories, invitation, initialCatego
         blob: s.existing && s.path ? await fetchFileBlob(s.path, s.mime) : s.file,
         kind: s.kind,
         name: s.file?.name || check.value,
+        width: s.meta?.width || 0,
+        height: s.meta?.height || 0,
       })),
-    ).then((loaded) => {
+    ).then(async (loaded) => {
       if (!previewHost.isConnected) return;
       reviewViewer = createMultiFileViewer(loaded, { defaultLayout: viewMode });
+      if (loaded.every((item) => item.kind !== 'pdf')) {
+        await reviewViewer.ready;
+      }
+      if (!previewHost.isConnected) return;
       previewHost.replaceChildren(reviewViewer.el);
     });
 
